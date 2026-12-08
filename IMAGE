@@ -1,1 +1,1 @@
-ghcr.io/andromeda-robotic/deploy-action@sha256:0014af3d815a8265a131810a90b561c8b172f03dd7b0dc04deb7d8fb4c037cc5
+ghcr.io/andromeda-robotics-oss/deploy-action:bootstrap

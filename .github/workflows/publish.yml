@@ -68,8 +68,8 @@ jobs:
           context: .
           platforms: linux/amd64
           push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-          tags: ghcr.io/andromeda-robotic/deploy-action:sha-${{ github.sha }}
+          tags: ghcr.io/andromeda-robotics-oss/deploy-action:sha-${{ github.sha }}
           labels: |
-            org.opencontainers.image.source=https://github.com/andromeda-robotic/deploy-action
+            org.opencontainers.image.source=https://github.com/andromeda-robotics-oss/deploy-action
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=Apache-2.0

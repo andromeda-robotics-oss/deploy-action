@@ -237,7 +237,7 @@ Without `IMAGE_TAR`, create and deploy keep the upstream source-build path.
 ```yaml
       - name: Deploy prebuilt image
         id: deploy
-        uses: andromeda-robotic/deploy-action@<commit>
+        uses: andromeda-robotics-oss/deploy-action@<commit>
         env:
           LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
@@ -248,7 +248,7 @@ Without `IMAGE_TAR`, create and deploy keep the upstream source-build path.
           IMAGE_TAR: artifacts/agent.tar
           ATTRIBUTES: '{"commit":"${{ github.sha }}"}'
       - name: Wait for this version
-        uses: andromeda-robotic/deploy-action@<commit>
+        uses: andromeda-robotics-oss/deploy-action@<commit>
         env:
           LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
@@ -344,10 +344,10 @@ which accepts either a GHCR SHA tag or a digest-pinned reference.
 
 The publishing workflow runs tests, vet, and builds for pull requests. Only main
 branch pushes or manual runs on main publish
-`ghcr.io/andromeda-robotic/deploy-action:sha-<full-commit-sha>` using `GITHUB_TOKEN`
+`ghcr.io/andromeda-robotics-oss/deploy-action:sha-<full-commit-sha>` using `GITHUB_TOKEN`
 with `packages: write`. It does not publish a mutable `latest` tag. After the first
 publish, replace the bootstrap `IMAGE` reference with the published SHA tag or,
-preferably, `ghcr.io/andromeda-robotic/deploy-action@sha256:<digest>`.
+preferably, `ghcr.io/andromeda-robotics-oss/deploy-action@sha256:<digest>`.
 
 **GHCR visibility is separate from repository visibility.** A newly published
 package is private by default; the workflow does not make it public. A package

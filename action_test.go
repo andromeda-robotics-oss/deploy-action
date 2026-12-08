@@ -223,7 +223,7 @@ func TestPublishWorkflow(t *testing.T) {
 			loggedIn = step.With["registry"] == "ghcr.io" && step.With["password"] == "${{ secrets.GITHUB_TOKEN }}" && step.If == "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
 		}
 		if strings.HasPrefix(step.Uses, "docker/build-push-action@") {
-			pushed = step.With["tags"] == "ghcr.io/andromeda-robotic/deploy-action:sha-${{ github.sha }}" && step.With["push"] == "${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}" && strings.Contains(step.With["labels"], "org.opencontainers.image.source=https://github.com/andromeda-robotic/deploy-action")
+			pushed = step.With["tags"] == "ghcr.io/andromeda-robotics-oss/deploy-action:sha-${{ github.sha }}" && step.With["push"] == "${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}" && strings.Contains(step.With["labels"], "org.opencontainers.image.source=https://github.com/andromeda-robotics-oss/deploy-action")
 		}
 	}
 	if !tested || !built || !pushed || !loggedIn {
