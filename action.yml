@@ -87,7 +87,6 @@ runs:
       run: |
         IMAGE="$(tr -d '[:space:]' < "$GITHUB_ACTION_PATH/IMAGE")"
         docker run --rm \
-          -v /tmp/shared:/tmp/shared \
           -e INPUT_OPERATION \
           -e INPUT_WORKING_DIRECTORY \
           -e INPUT_TIMEOUT \

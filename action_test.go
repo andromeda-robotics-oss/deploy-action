@@ -161,6 +161,9 @@ func TestActionRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := strings.Join(got.Args, "\n")
+	if strings.Contains(args, "/tmp/shared") {
+		t.Fatal("action mounts an unused host directory")
+	}
 	for _, want := range []string{output + ":/github/output", "GITHUB_OUTPUT=/github/output", dir + ":/workspace", strings.TrimSpace(string(image))} {
 		if !strings.Contains(args, want) {
 			t.Fatalf("missing Docker argument %q", want)
@@ -197,11 +200,14 @@ func TestPublishWorkflow(t *testing.T) {
 	var workflow struct {
 		Permissions map[string]string
 		Jobs        map[string]struct {
-			If          string
-			Permissions map[string]string
-			Steps       []struct {
-				Uses, Run, If string
-				With          map[string]string
+			If              string
+			Needs           string
+			ContinueOnError bool `yaml:"continue-on-error"`
+			Permissions     map[string]string
+			Steps           []struct {
+				Uses, Run, If   string
+				With            map[string]string
+				ContinueOnError bool `yaml:"continue-on-error"`
 			}
 		}
 	}
@@ -212,13 +218,30 @@ func TestPublishWorkflow(t *testing.T) {
 	if job.If != "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'" {
 		t.Fatal("pull request code can obtain a package publishing token")
 	}
-	if workflow.Permissions["contents"] != "read" || job.Permissions["contents"] != "read" || job.Permissions["packages"] != "write" {
+	if len(workflow.Permissions) != 1 || workflow.Permissions["contents"] != "read" || len(job.Permissions) != 2 || job.Permissions["contents"] != "read" || job.Permissions["packages"] != "write" {
 		t.Fatal("wrong workflow permissions")
 	}
-	var tested, built, pushed, loggedIn bool
+	verification, ok := workflow.Jobs["test"]
+	if !ok || job.Needs != "test" || verification.If != "" || verification.ContinueOnError || len(verification.Permissions) != 0 {
+		t.Fatal("publication must depend on successful read-only verification")
+	}
+	var tested, vetted, built bool
+	for _, step := range verification.Steps {
+		if step.If != "" || step.ContinueOnError {
+			t.Fatal("verification must not skip or ignore failures")
+		}
+		tested = tested || strings.Contains(step.Run, "go test -race ./...")
+		vetted = vetted || strings.Contains(step.Run, "go vet ./...")
+		built = built || strings.Contains(step.Run, "go build ./...")
+	}
+	if !tested || !vetted || !built {
+		t.Fatalf("verification: test=%v vet=%v build=%v", tested, vetted, built)
+	}
+	var pushed, loggedIn bool
 	for _, step := range job.Steps {
-		tested = tested || strings.Contains(step.Run, "go test") && strings.Contains(step.Run, "go vet")
-		built = built || strings.Contains(step.Run, "go build")
+		if step.Run != "" || strings.HasPrefix(step.Uses, "actions/setup-go@") {
+			t.Fatal("publication repeats host verification instead of relying on the test job")
+		}
 		if strings.HasPrefix(step.Uses, "docker/login-action@") {
 			loggedIn = step.With["registry"] == "ghcr.io" && step.With["password"] == "${{ secrets.GITHUB_TOKEN }}" && step.If == "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
 		}
@@ -226,7 +249,7 @@ func TestPublishWorkflow(t *testing.T) {
 			pushed = step.With["tags"] == "ghcr.io/andromeda-robotics-oss/deploy-action:sha-${{ github.sha }}" && step.With["push"] == "${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}" && strings.Contains(step.With["labels"], "org.opencontainers.image.source=https://github.com/andromeda-robotics-oss/deploy-action")
 		}
 	}
-	if !tested || !built || !pushed || !loggedIn {
-		t.Fatalf("test=%v build=%v push=%v login=%v", tested, built, pushed, loggedIn)
+	if !pushed || !loggedIn {
+		t.Fatalf("push=%v login=%v", pushed, loggedIn)
 	}
 }
