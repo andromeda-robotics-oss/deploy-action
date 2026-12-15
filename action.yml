@@ -19,7 +19,7 @@ branding:
   color: purple
 inputs:
   OPERATION:
-    description: Operation to perform (create, deploy, promote, status, status-retry, delete)
+    description: Operation to perform (create, deploy, promote, status, status-retry, delete, inspect-publication, restore-publication)
     required: true
     default: status
   WORKING_DIRECTORY:
@@ -61,7 +61,12 @@ inputs:
     required: false
     default: ""
 
+  REPORT_PATH:
+    description: Workspace-relative receipt for a recoverable production image upload, inspection or rollback
+    required: false
+
 outputs:
+
   build-version:
     description: Server-generated version of a successfully pushed IMAGE_TAR
     value: ${{ steps.deploy.outputs.build-version }}
@@ -82,28 +87,7 @@ runs:
         INPUT_IMAGE_TAR: ${{ inputs.IMAGE_TAR }}
         INPUT_ATTRIBUTES: ${{ inputs.ATTRIBUTES }}
         INPUT_VERSION: ${{ inputs.VERSION }}
+        INPUT_REPORT_PATH: ${{ inputs.REPORT_PATH }}
         SLACK_TOKEN: ${{ inputs.SLACK_TOKEN }}
         SLACK_CHANNEL: ${{ inputs.SLACK_CHANNEL }}
-      run: |
-        IMAGE="$(tr -d '[:space:]' < "$GITHUB_ACTION_PATH/IMAGE")"
-        docker run --rm \
-          -e INPUT_OPERATION \
-          -e INPUT_WORKING_DIRECTORY \
-          -e INPUT_TIMEOUT \
-          -e INPUT_REGION \
-          -e INPUT_DEPLOYMENT \
-          -e INPUT_IMAGE_TAR \
-          -e INPUT_ATTRIBUTES \
-          -e INPUT_VERSION \
-          -e SLACK_TOKEN \
-          -e SLACK_CHANNEL \
-          -e LIVEKIT_URL \
-          -e LIVEKIT_API_KEY \
-          -e LIVEKIT_API_SECRET \
-          -e SECRET_LIST \
-          -e GITHUB_RUN_ID \
-          -e GITHUB_OUTPUT=/github/output \
-          -v "$GITHUB_OUTPUT:/github/output" \
-          -v "$GITHUB_WORKSPACE:/workspace" \
-          -w "/workspace" \
-          "$IMAGE"
+      run: exec "$GITHUB_ACTION_PATH/run-action"

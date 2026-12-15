@@ -81,6 +81,10 @@ func TestDeployArchive(t *testing.T) {
 	var gotSecrets *livekit.UpdateAgentSecretsRequest
 	var manifestAttrs map[string]string
 	var authenticated bool
+	report := filepath.Join(filepath.Dir(archive), "reports", "publish.json")
+	var receiptMode bool
+	var unready bool
+	var interrupt context.CancelFunc
 	reg := registry.New()
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -88,6 +92,22 @@ func TestDeployArchive(t *testing.T) {
 		defer mu.Unlock()
 		calls = append(calls, r.Method+" "+r.URL.Path)
 		switch {
+		case strings.HasSuffix(r.URL.Path, "/ListAgents"):
+			version := "old"
+			if manifestAttrs["publication_id"] != "" {
+				version = "server-version"
+			}
+			agent := &livekit.AgentInfo{AgentId: "agent-test", AgentName: "dispatch", Version: version, AgentDeployments: []*livekit.AgentDeployment{{Version: version, Status: "Running", Replicas: 1}, {Deployment: "preview", Status: "Sleeping"}}}
+			if unready && version != "old" {
+				agent.AgentDeployments[0].MinReplicas = 2
+			}
+			data, _ := proto.Marshal(&livekit.ListAgentsResponse{Agents: []*livekit.AgentInfo{{AgentId: "unrelated"}, agent}})
+			w.Header().Set("Content-Type", "application/protobuf")
+			_, _ = w.Write(data)
+		case strings.HasSuffix(r.URL.Path, "/ListAgentVersions"):
+			data, _ := proto.Marshal(&livekit.ListAgentVersionsResponse{Versions: []*livekit.AgentVersion{{Version: "server-version", Current: true, Attributes: manifestAttrs}}})
+			w.Header().Set("Content-Type", "application/protobuf")
+			_, _ = w.Write(data)
 		case strings.HasSuffix(r.URL.Path, "/UpdateAgentSecrets"):
 			data, _ := io.ReadAll(r.Body)
 			gotSecrets = &livekit.UpdateAgentSecretsRequest{}
@@ -98,6 +118,18 @@ func TestDeployArchive(t *testing.T) {
 			w.Header().Set("Content-Type", "application/protobuf")
 			_, _ = w.Write(data)
 		case r.URL.Path == "/push-target":
+			if receiptMode {
+				var intent struct {
+					Publication string            `json:"publication_id"`
+					Agent       string            `json:"agent_id"`
+					Exit        int               `json:"exit_code"`
+					Previous    map[string]string `json:"previous_agent"`
+				}
+				data, err := os.ReadFile(report)
+				if err != nil || json.Unmarshal(data, &intent) != nil || intent.Publication == "" || intent.Agent != "agent-test" || intent.Exit == 0 || intent.Previous["agentId"] != "agent-test" || intent.Previous["agentName"] != "dispatch" || intent.Previous["version"] != "old" {
+					t.Errorf("no durable upload intent: %s (%v)", data, err)
+				}
+			}
 			if r.URL.Query().Get("agent_id") != "agent-test" {
 				t.Error("wrong agent")
 			}
@@ -114,6 +146,9 @@ func TestDeployArchive(t *testing.T) {
 				}
 			}
 			reg.ServeHTTP(w, r)
+			if interrupt != nil && r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/manifests/") {
+				interrupt()
+			}
 		}
 	}))
 	defer server.Close()
@@ -203,6 +238,109 @@ func TestDeployArchive(t *testing.T) {
 	}
 	if string(data) != "build-version=server-version\n" {
 		t.Fatalf("CLI output=%q", data)
+	}
+	mu.Lock()
+	receiptMode = true
+	reg = registry.New()
+	mu.Unlock()
+	run := exec.Command(os.Args[0], "-test.run=^TestMainProcess$")
+	run.Env = append(cmd.Env, "INPUT_REPORT_PATH=reports/publish.json", "INPUT_TIMEOUT=1s")
+	run.Dir = cmd.Dir
+	if data, err := run.CombinedOutput(); err != nil {
+		t.Fatalf("receipt deploy: %v: %s", err, data)
+	}
+	for _, extra := range [][]string{nil, {"INPUT_ATTRIBUTES={\"publication_id\":\"reused\"}", "INPUT_REPORT_PATH=reports/conflict.json"}, {"INPUT_REPORT_PATH=../outside.json"}} {
+		mu.Lock()
+		start := len(calls)
+		mu.Unlock()
+		rejected := exec.Command(os.Args[0], "-test.run=^TestMainProcess$")
+		rejected.Dir = run.Dir
+		rejected.Env = append(run.Env, extra...)
+		if err := rejected.Run(); err == nil {
+			t.Fatal("accepted conflicting receipt inputs", extra)
+		}
+		mu.Lock()
+		for _, call := range calls[start:] {
+			if !strings.HasSuffix(call, "/ListAgents") {
+				t.Error("unexpected side effect for rejected receipt", call)
+			}
+		}
+		mu.Unlock()
+	}
+	data, err = os.ReadFile(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipt struct {
+		Publication string            `json:"publication_id"`
+		Version     string            `json:"new_version"`
+		Verified    map[string]string `json:"verified_agent"`
+		Phase       string
+		Exit        int `json:"exit_code"`
+	}
+	if err := json.Unmarshal(data, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	if receipt.Phase != "complete" || receipt.Exit != 0 || receipt.Version != "server-version" || receipt.Verified["agentName"] != "dispatch" || receipt.Verified["version"] != receipt.Version || receipt.Verified["agentId"] != "agent-test" || receipt.Publication == "" || manifestAttrs["publication_id"] != receipt.Publication || manifestAttrs["commit"] != "public-test" {
+		t.Fatalf("receipt=%s attributes=%v", data, manifestAttrs)
+	}
+	// Kill the child after the manifest is stored, before it receives the reply.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	interrupt = cancel
+	reg = registry.New()
+	manifestAttrs = nil
+	report = filepath.Join(filepath.Dir(report), "interrupted.json")
+	mu.Unlock()
+	killed := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMainProcess$")
+	killed.Dir = cmd.Dir
+	killed.Env = append(cmd.Env, "INPUT_REPORT_PATH=reports/interrupted.json", "INPUT_TIMEOUT=1s")
+	if err := killed.Run(); err == nil || ctx.Err() == nil {
+		t.Fatalf("expected process interruption, error=%v", err)
+	}
+	inspect := exec.Command(os.Args[0], "-test.run=^TestMainProcess$")
+	inspect.Dir = killed.Dir
+	inspect.Env = append(killed.Env, "INPUT_OPERATION=inspect-publication", "INPUT_IMAGE_TAR=")
+	if out, err := inspect.CombinedOutput(); err != nil {
+		t.Fatalf("inspect interrupted deploy: %v: %s", err, out)
+	}
+	var inspected struct {
+		State       string `json:"agent_state"`
+		Publication string `json:"publication_id"`
+		Version     string `json:"new_version"`
+		Phase       string
+		Exit        int `json:"exit_code"`
+	}
+	data, err = os.ReadFile(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(data, &inspected); err != nil || inspected.State != "uploaded" || inspected.Publication == "" || inspected.Publication == receipt.Publication || inspected.Exit == 0 || inspected.Phase == "complete" || inspected.Version != "server-version" {
+		t.Fatalf("interrupted receipt=%s (%v)", data, err)
+	}
+	// A publication seen as current before readiness times out is not an ambiguous push.
+	mu.Lock()
+	interrupt = nil
+	unready = true
+	reg = registry.New()
+	manifestAttrs = nil
+	report = filepath.Join(filepath.Dir(report), "unready.json")
+	mu.Unlock()
+	notReady := exec.Command(os.Args[0], "-test.run=^TestMainProcess$")
+	notReady.Dir = cmd.Dir
+	notReady.Env = append(cmd.Env, "INPUT_REPORT_PATH=reports/unready.json", "INPUT_TIMEOUT=150ms")
+	if err := notReady.Run(); err == nil {
+		t.Fatal("unready deployment succeeded")
+	}
+	mu.Lock()
+	manifestAttrs = nil
+	mu.Unlock()
+	restore := exec.Command(os.Args[0], "-test.run=^TestMainProcess$")
+	restore.Dir = cmd.Dir
+	restore.Env = append(notReady.Env, "INPUT_OPERATION=restore-publication", "INPUT_IMAGE_TAR=")
+	if out, err := restore.CombinedOutput(); err != nil {
+		t.Fatalf("restore previous after observed upload: %v: %s", err, out)
 	}
 }
 

@@ -38,8 +38,10 @@ func TestExpectedVersionReadiness(t *testing.T) {
 		name, expected, deployment string
 		agents                     []*livekit.AgentDeployment
 		invalid                    bool
+		wrongTarget                bool
 	}{
 		{name: "old version", expected: "new", agents: []*livekit.AgentDeployment{{Status: "Running", Version: "old", Replicas: 1, MinReplicas: 1}}, invalid: true},
+		{name: "healthy but wrong agent", expected: "new", agents: []*livekit.AgentDeployment{{Status: "Running", Version: "new", Replicas: 1}}, wrongTarget: true, invalid: true},
 		{name: "no version", expected: "new", agents: []*livekit.AgentDeployment{{Status: "Running", Replicas: 1}}, invalid: true},
 		{name: "zero replicas", expected: "new", agents: []*livekit.AgentDeployment{{Status: "Running", Version: "new"}}, invalid: true},
 		{name: "too few replicas", expected: "new", agents: []*livekit.AgentDeployment{{Status: "Running", Version: "new", Replicas: 1, MinReplicas: 2}}, invalid: true},
@@ -63,7 +65,11 @@ func TestExpectedVersionReadiness(t *testing.T) {
 				if req.AgentId != "agent-test" {
 					t.Error("wrong agent id")
 				}
-				data, _ = proto.Marshal(&livekit.ListAgentsResponse{Agents: []*livekit.AgentInfo{{Version: "new", AgentDeployments: tc.agents}}})
+				id := "agent-test"
+				if tc.wrongTarget {
+					id = "another-agent"
+				}
+				data, _ = proto.Marshal(&livekit.ListAgentsResponse{Agents: []*livekit.AgentInfo{{AgentId: id, Version: "new", AgentDeployments: tc.agents}}})
 				w.Header().Set("Content-Type", "application/protobuf")
 				_, _ = w.Write(data)
 			}))

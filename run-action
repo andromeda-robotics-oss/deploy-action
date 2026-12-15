@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Copyright 2026 Andromeda Robotics. Licensed under Apache-2.0.
+set -euo pipefail
+
+# Recovery callers use the same image as the action, including after its deploy step fails.
+export INPUT_OPERATION=${1:-${INPUT_OPERATION:?missing operation}}
+exec docker run --rm --user "$(id -u):$(id -g)" \
+  -e INPUT_OPERATION -e INPUT_WORKING_DIRECTORY -e INPUT_TIMEOUT -e INPUT_REGION \
+  -e INPUT_DEPLOYMENT -e INPUT_IMAGE_TAR -e INPUT_ATTRIBUTES -e INPUT_VERSION -e INPUT_REPORT_PATH \
+  -e SLACK_TOKEN -e SLACK_CHANNEL -e LIVEKIT_URL -e LIVEKIT_API_KEY -e LIVEKIT_API_SECRET \
+  -e SECRET_LIST -e GITHUB_RUN_ID -e GITHUB_OUTPUT=/github/output \
+  -v "$GITHUB_OUTPUT:/github/output" -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
+  "$(<"$(dirname "$0")/IMAGE")"

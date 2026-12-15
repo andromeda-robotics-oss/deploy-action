@@ -16,7 +16,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -55,6 +57,32 @@ func main() {
 	deployment := normalizeDeployment(os.Getenv("INPUT_DEPLOYMENT"))
 	log.Infow("Using deployment", "deployment", deploymentLabel(deployment))
 	archive := os.Getenv("INPUT_IMAGE_TAR")
+	var report reportFile
+	var recovery *receipt
+	recovering := operation == "inspect-publication" || operation == "restore-publication"
+	if path := os.Getenv("INPUT_REPORT_PATH"); path != "" {
+		var err error
+		report, err = openReport(path)
+		if err != nil {
+			log.Errorw("Invalid report path", err)
+			os.Exit(1)
+		}
+		defer report.Close()
+		if recovering {
+			recovery, err = report.beginRecovery()
+			if err != nil {
+				log.Errorw("Invalid recovery receipt", err)
+				os.Exit(1)
+			}
+		}
+		if (!recovering && (operation != "deploy" || archive == "")) || deployment != "" {
+			log.Errorw("REPORT_PATH requires a prebuilt production deploy or a publication operation", nil)
+			os.Exit(1)
+		}
+	} else if recovering {
+		log.Errorw("REPORT_PATH is required", nil)
+		os.Exit(1)
+	}
 	if archive != "" && (operation != "deploy" || deployment != "") {
 		log.Errorw("IMAGE_TAR requires deploy to production", nil)
 		os.Exit(1)
@@ -165,6 +193,28 @@ func main() {
 		log.Infow("No secrets loaded")
 	}
 
+	if report.Root != nil {
+		u, err := url.Parse(lkUrl)
+		if err != nil || u.Host == "" {
+			log.Errorw("Invalid project URL", nil)
+			os.Exit(1)
+		}
+		if recovering {
+			if recovery.Project != u.Host {
+				log.Errorw("Receipt belongs to a different project", nil)
+				os.Exit(1)
+			}
+			err = recovery.recover(client, report, operation == "restore-publication", timeoutDuration)
+		} else {
+			cfg := mustLoadAgentConfig(workingDir)
+			err = deployPublication(client, report, u.Host, cfg.Agent.ID, archive, secrets, attributes, timeoutDuration)
+		}
+		if err != nil {
+			log.Errorw("Publication operation failed", err)
+			os.Exit(1)
+		}
+		return
+	}
 	switch operation {
 	case "create":
 		if deployment != "" {
@@ -253,43 +303,35 @@ func agentStatus(client *cloudagents.Client, workingDir string, deployment strin
 
 	log.Infow("Getting agent status", "agent", lkConfig.Agent.ID)
 
-	res, err := client.ListAgents(context.Background(), &livekit.ListAgentsRequest{
-		AgentId: lkConfig.Agent.ID,
-	})
+	a, err := inventory(context.Background(), client, lkConfig.Agent.ID)
 	if err != nil {
-		return fmt.Errorf("failed to get agent")
+		return err
 	}
-
-	if len(res.Agents) == 0 {
-		return fmt.Errorf("agent not found")
+	err = deploymentStatus(a, deployment, os.Getenv("INPUT_VERSION"))
+	if errors.Is(err, errNotRunning) {
+		sendSlackNotification(fmt.Sprintf("Agent %s deployment %s is not running", a.AgentId, deploymentLabel(deployment)))
 	}
+	return err
+}
 
+var errNotRunning = errors.New("not running")
+
+func deploymentStatus(agent *livekit.AgentInfo, deployment, expectedVersion string) error {
 	found := false
-	expectedVersion := os.Getenv("INPUT_VERSION")
-	for _, agent := range res.Agents {
-		for _, regionalAgent := range agent.AgentDeployments {
-			if normalizeDeployment(regionalAgent.Deployment) != deployment {
-				continue
-			}
-			found = true
-			if regionalAgent.Status != "Running" {
-				sendSlackNotification(fmt.Sprintf("Agent %s deployment %s is not running", lkConfig.Agent.ID, deploymentLabel(deployment)))
-				return fmt.Errorf("agent id %s deployment %s is not running: %s", lkConfig.Agent.ID, deploymentLabel(deployment), regionalAgent.Status)
-			}
-			log.Infow("Agent status", "agent", lkConfig.Agent.ID, "deployment", deploymentLabel(deployment), "region", regionalAgent.Region, "status", regionalAgent.Status)
-			if expectedVersion != "" {
-				if regionalAgent.Version != expectedVersion {
-					return fmt.Errorf("agent region %s version %q does not match %q", regionalAgent.Region, regionalAgent.Version, expectedVersion)
-				}
-				if regionalAgent.Replicas < 1 || regionalAgent.Replicas < regionalAgent.MinReplicas {
-					return fmt.Errorf("agent region %s has insufficient ready replicas: %d", regionalAgent.Region, regionalAgent.Replicas)
-				}
-			}
+	for _, d := range agent.AgentDeployments {
+		if normalizeDeployment(d.GetDeployment()) != deployment {
+			continue
+		}
+		found = true
+		if d.GetStatus() != "Running" {
+			return fmt.Errorf("region %s: %w (%s)", d.GetRegion(), errNotRunning, d.GetStatus())
+		}
+		if expectedVersion != "" && (d.GetVersion() != expectedVersion || d.GetReplicas() < max(1, d.GetMinReplicas())) {
+			return fmt.Errorf("region %s does not have enough running replicas of %s", d.GetRegion(), expectedVersion)
 		}
 	}
-
 	if !found {
-		return fmt.Errorf("agent id %s has no %s deployment", lkConfig.Agent.ID, deploymentLabel(deployment))
+		return fmt.Errorf("agent id %s has no %s deployment", agent.AgentId, deploymentLabel(deployment))
 	}
 
 	return nil

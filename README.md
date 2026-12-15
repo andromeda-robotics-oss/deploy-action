@@ -234,6 +234,19 @@ Archive deployment supports `OPERATION: deploy` to production only. Other
 operations and non-production deployments are rejected before remote calls.
 Without `IMAGE_TAR`, create and deploy keep the upstream source-build path.
 
+For a recoverable production upload, also set `REPORT_PATH` to a new file path
+relative to the workspace. Before uploading, the action records the agent ID,
+dispatch name, previous build and a unique `publication_id` there. Deploy succeeds
+only once that publication's exact build is ready under the original dispatch name.
+In this mode a separate `status-retry` step is unnecessary.
+
+Later steps can reuse the same target, credentials and receipt. `inspect-publication`
+reads the serving build and records `agent_state` without changing LiveKit.
+`restore-publication` restores the previous build only after checking that the
+current build belongs to this upload. Keep the receipt even when deploy fails:
+the server may have accepted an upload whose response never reached the runner.
+Serialize writers for each agent; LiveKit has no atomic compare-and-rollback API.
+
 ```yaml
       - name: Deploy prebuilt image
         id: deploy

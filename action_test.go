@@ -108,7 +108,7 @@ func TestActionRun(t *testing.T) {
 	evil := "$(touch " + marker + "); 'quoted' \"value\"\nnext-line"
 	cmd := exec.Command("bash", "-e", "-c", step.Run)
 	cmd.Env = []string{"TMPDIR=" + os.Getenv("TMPDIR"), "PATH=" + dir + ":" + os.Getenv("PATH"), "TEST_BINARY=" + binary, "TEST_DOCKER=1", "CAPTURE=" + capture, "GITHUB_ACTION_PATH=" + root, "GITHUB_WORKSPACE=" + dir, "GITHUB_OUTPUT=" + output}
-	inputs := []string{"OPERATION", "WORKING_DIRECTORY", "TIMEOUT", "REGION", "DEPLOYMENT", "IMAGE_TAR", "ATTRIBUTES", "VERSION"}
+	inputs := []string{"OPERATION", "WORKING_DIRECTORY", "TIMEOUT", "REGION", "DEPLOYMENT", "IMAGE_TAR", "ATTRIBUTES", "VERSION", "REPORT_PATH"}
 	for _, key := range inputs {
 		if _, ok := action.Inputs[key]; !ok {
 			t.Fatalf("missing input %s", key)
